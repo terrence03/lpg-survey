@@ -36,8 +36,7 @@ def _load_secrets() -> dict:
     if not path.is_file() and "SECRETS_FILE" not in os.environ:
         path = Path(".streamlit/secrets.toml")  # old location, still accepted
     if path.is_file():
-        with path.open("rb") as f:
-            return tomllib.load(f)
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
     s: dict = {"spreadsheet": {
         "check_in": os.environ.get("SPREADSHEET_CHECKIN", ""),
         "response": os.environ.get("SPREADSHEET_RESPONSE", ""),

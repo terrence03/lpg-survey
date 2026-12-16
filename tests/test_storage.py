@@ -6,6 +6,14 @@ import rsa
 from server import storage
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_credentials_toml(tmp_path, monkeypatch, encoding):
+    path = tmp_path / "credentials.toml"
+    path.write_text('[spreadsheet]\ncheck_in = "a"\nresponse = "b"\n', encoding=encoding)
+    monkeypatch.setenv("SECRETS_FILE", str(path))
+    assert storage._load_secrets()["spreadsheet"] == {"check_in": "a", "response": "b"}
+
+
 @pytest.fixture
 def keys(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "_KEY_DIR", tmp_path)
