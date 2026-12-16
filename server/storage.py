@@ -1,6 +1,7 @@
 """Append rows to Google Sheets, falling back to local CSV like the original app."""
 
 import csv
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,9 @@ SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", "output"))
 _lock = threading.Lock()
 _http: AuthorizedHttp | None = None
+_http_lock = threading.Lock()
+_key_digest: bytes | None = None
+_KEY_DIR = Path(os.environ.get("SECRETS_FILE", "config/credentials.toml")).parent / "gcp"
 
 
 def get_timestamp() -> str:
@@ -46,16 +50,42 @@ def _load_secrets() -> dict:
 SECRETS = _load_secrets()
 
 
+def _read_key() -> bytes | None:
+    try:
+        files = [p for p in _KEY_DIR.iterdir() if p.suffix.lower() == ".json" and p.is_file()]
+    except FileNotFoundError:
+        return None
+    if len(files) > 1:
+        raise ValueError("Multiple JSON keys in gcp directory; keep only one")
+    return files[0].read_bytes() if files else None
+
+
 def _get_http() -> AuthorizedHttp:
-    global _http
-    if _http is None:
-        info = SECRETS.get("gcp_service_account")
-        if info:
+    global _http, _key_digest
+    with _http_lock:
+        raw = _read_key()
+        digest = hashlib.sha256(raw).digest() if raw is not None else None
+        if _http is not None and digest == _key_digest:
+            return _http
+
+        if raw is not None:
+            try:
+                info = json.loads(raw)
+                if info["type"] != "service_account" or info["token_uri"] != "https://oauth2.googleapis.com/token":
+                    raise ValueError
+                creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+            except Exception:
+                # Never include key contents in the CSV fallback log.
+                raise ValueError("Invalid Google service account JSON key") from None
+        elif _key_digest is not None:
+            raise ValueError("Google service account JSON key removed")
+        elif info := SECRETS.get("gcp_service_account"):
             creds = service_account.Credentials.from_service_account_info(dict(info), scopes=SCOPES)
-        else:  # e.g. Cloud Run with an attached service account
+        else:
             creds, _ = google.auth.default(scopes=SCOPES)
         _http = AuthorizedHttp(creds, http=urllib3.PoolManager(timeout=urllib3.Timeout(total=15)))
-    return _http
+        _key_digest = digest
+        return _http
 
 
 def _append_sheet(spreadsheet_id: str, rows: list) -> None:

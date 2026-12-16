@@ -37,12 +37,19 @@ uvicorn server.main:app --reload --port 8080
 
 沒有設定試算表時，資料會寫到 `output/checkin.csv` 和 `output/survey.csv`。
 
-也可以用 Docker：把金鑰設定檔放到 `config/credentials.toml`，然後執行 `docker compose up --build`，網址是 http://localhost:8538 。
+### 設定 Google Sheets
 
-### 設定方式（擇一）
+1. 複製 `deploy/credentials.example.toml` 到 `config/credentials.toml`，在 `[spreadsheet]` 填好 `check_in` 和 `response` 兩個試算表 ID。從舊版移轉時，保留這一段並移除整個 `[gcp_service_account]` 區段。
+2. 將 Google Cloud 下載的服務帳戶 JSON 原檔複製到 `config/gcp/`，可保留原檔名。資料夾內只放一份 JSON。整個 `config/` 已由 Git 忽略，請勿將金鑰放進 `public/` 或 `iis/`。
+3. 在兩張試算表中，將編輯權限授予 JSON 的 `client_email`。
 
-1. **設定檔 `config/credentials.toml`**：內容格式與原 Streamlit 版的 `secrets.toml` 完全相同，含 `[gcp_service_account]` 與 `[spreadsheet] check_in / response`，可以直接把舊檔改名放進來。也可以用 `SECRETS_FILE` 指定其他路徑。舊位置 `.streamlit/secrets.toml` 仍然讀得到，但建議搬到新位置。這個資料夾已被 `.gitignore` 排除，不會進 Git。
-2. **環境變數**：`SPREADSHEET_CHECKIN`、`SPREADSHEET_RESPONSE`，以及選填的 `GCP_SERVICE_ACCOUNT_JSON`（整份金鑰 JSON 字串）。沒給金鑰時，會使用執行環境的預設身分，例如 Cloud Run 綁定的服務帳戶。
+設定 `SECRETS_FILE` 時，程式會在指定 TOML 旁的 `gcp/` 尋找金鑰。JSON 優先於舊版 TOML 內的金鑰。沒有指定設定檔且預設 TOML 不存在時，仍支援 `.streamlit/secrets.toml`。沒有 TOML 時可用環境變數 `SPREADSHEET_CHECKIN`、`SPREADSHEET_RESPONSE` 和選填的 `GCP_SERVICE_ACCOUNT_JSON`。啟動後首次寫入若沒有提供金鑰，程式會使用環境預設身分，例如 Cloud Run 的服務帳戶。
+
+### 日後更換金鑰
+
+將新 JSON 複製到 `config/gcp/` 覆蓋舊檔。可直接沿用舊檔名，避免同時留下兩份 JSON。下一次寫入就會使用新金鑰，無須重啟 IIS。若更改 TOML 或環境變數，仍需重啟後端。更換服務帳戶時，記得先分享兩張試算表給新帳戶。
+
+如果有多份 JSON、金鑰無效，或運作中移除了已載入的 JSON，寫入會改存本機 CSV。換完請實際打卡並送出測試問卷，確認兩張試算表皆有新增紀錄。若沒有，檢查 `output/logs/` 和 `output/*.csv`，備援資料不會自動補送。
 
 ## 部署到 Windows Server（IIS 子路徑，例如 https://lpg.org.tw/lpg-survey/）
 
@@ -60,7 +67,7 @@ IIS 負責網域和 HTTPS。微軟官方外掛 **HttpPlatformHandler** 會自動
 ### 2. 放程式並執行安裝腳本
 
 1. 把這個 repo 放到伺服器上，例如 `D:\apps\lpg-survey`，可以用 `git clone` 或下載 ZIP 解壓縮。
-2. 把原本的 `.streamlit\secrets.toml` 複製到 `D:\apps\lpg-survey\config\credentials.toml`（改名即可，內容不用動）。
+2. 依上方步驟準備 `D:\apps\lpg-survey\config\credentials.toml`，將金鑰 JSON 複製到 `D:\apps\lpg-survey\config\gcp\`。
 3. 以系統管理員身分開 PowerShell，執行：
 
 ```powershell
@@ -81,7 +88,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 腳本預設用以下方式和系統隔開：
 - 套件裝在專案內的 `.venv`。
 - 程式以 IIS 專屬低權限帳戶 `IIS AppPool\lpg-survey` 執行，只能讀取專案資料夾、寫入 `output\`。
-- `config\credentials.toml` 只有系統管理員和該帳戶讀得到。
+- `config\` 授予系統管理員和 SYSTEM 完全控制權，應用程式集區帳戶只有讀取權。
 - 程式只監聽 `127.0.0.1`。
 
 ### 記錄檔與資料

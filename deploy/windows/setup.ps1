@@ -12,7 +12,7 @@
   隔離方式：
     - 套件裝在專案內的 .venv，不動到系統 Python。
     - 程式以 IIS 專屬的低權限帳戶「IIS AppPool\lpg-survey」執行：
-      只能讀取專案資料夾、寫入 output\，config\credentials.toml 只有它與系統管理員讀得到。
+      只能讀取專案資料夾、寫入 output\，config 由它、SYSTEM 與系統管理員存取。
     - uvicorn 只聽 127.0.0.1，外部只能經過 IIS 連進來。
 #>
 param(
@@ -71,9 +71,11 @@ Write-Host "4/5 設定資料夾權限" -ForegroundColor Cyan
 $account = "IIS AppPool\$AppName"
 icacls $root /grant "${account}:(OI)(CI)RX" | Out-Null
 icacls "$root\output" /grant "${account}:(OI)(CI)M" | Out-Null
-if (Test-Path "$root\config\credentials.toml") {
-  icacls "$root\config" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "${account}:(OI)(CI)R" | Out-Null
-} else {
+New-Item -ItemType Directory -Force "$root\config" | Out-Null
+icacls "$root\config" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "${account}:(OI)(CI)R" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "無法設定 config 權限" }
+New-Item -ItemType Directory -Force "$root\config\gcp" | Out-Null
+if (-not (Test-Path "$root\config\credentials.toml")) {
   Write-Warning "找不到 config\credentials.toml，資料會只寫到 output\*.csv。放好後請重跑此腳本。"
 }
 
